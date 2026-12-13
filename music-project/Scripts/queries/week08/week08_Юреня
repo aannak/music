@@ -1,0 +1,204 @@
+-- 1. Функция с алгоритмом Луна
+-- Вопрос: является ли введённый номер банковской карты корректным
+-- с точки зрения контрольной суммы алгоритма Луна?
+
+CREATE OR REPLACE FUNCTION check_card_number(p_card_number TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    clean_number TEXT;
+    total_sum INT := 0;
+    digit INT;
+    i INT;
+BEGIN
+    clean_number := regexp_replace(p_card_number, '[ -]', '', 'g');
+    IF clean_number IS NULL
+       OR clean_number !~ '^[0-9]{13,19}$' THEN
+        RETURN FALSE;
+    END IF;
+
+    FOR i IN REVERSE length(clean_number)..1 LOOP
+        digit := substring(clean_number FROM i FOR 1)::INT;
+        IF (length(clean_number) - i) % 2 = 1 THEN
+            digit := digit * 2;
+
+            IF digit > 9 THEN
+                digit := digit - 9;
+            END IF;
+        END IF;
+
+        total_sum := total_sum + digit;
+    END LOOP;
+
+    RETURN total_sum % 10 = 0;
+END;
+$$;
+
+
+-- Проверка функции:
+SELECT check_card_number('5580 4733 7202 4733') AS is_valid;
+SELECT check_card_number('5580 4733 7202 4732') AS is_valid;
+
+
+-- 2. Процедура с курсором
+-- Вопрос: сколько секунд пользователь потратил на прослушивание музыки?
+
+CREATE OR REPLACE PROCEDURE calculate_user_listening_time(
+    IN p_user_id INT,
+    INOUT p_total_seconds BIGINT
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    current_seconds INT;
+
+    listens_cursor CURSOR FOR
+        SELECT seconds_played
+        FROM listens
+        WHERE user_id = p_user_id;
+BEGIN
+    p_total_seconds := 0;
+
+    OPEN listens_cursor;
+
+    LOOP
+        FETCH listens_cursor INTO current_seconds;
+        EXIT WHEN NOT FOUND;
+        p_total_seconds := p_total_seconds + current_seconds;
+    END LOOP;
+    CLOSE listens_cursor;
+END;
+$$;
+
+
+-- Проверка процедуры:
+CALL calculate_user_listening_time(1, NULL::BIGINT);
+
+
+-- 3. Индекс
+-- Вопрос: как ускорить поиск истории прослушиваний конкретного пользователя
+-- с сортировкой по времени от новых записей к старым?
+
+CREATE INDEX IF NOT EXISTS idx_listens_user_listened_at
+ON listens (user_id, listened_at DESC);
+
+-- Проверка: 
+EXPLAIN
+SELECT listen_id, track_id, listened_at, device
+FROM listens
+WHERE user_id = 1
+ORDER BY listened_at DESC;
+
+
+-- 4. Триггер 1
+-- Вопрос: как автоматически увеличивать счётчик прослушиваний трека
+-- при добавлении новой записи в историю прослушиваний?
+
+CREATE OR REPLACE FUNCTION update_track_play_count()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    UPDATE tracks
+    SET play_count = COALESCE(play_count, 0) + 1
+    WHERE track_id = NEW.track_id;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_update_track_play_count ON listens;
+
+CREATE TRIGGER trg_update_track_play_count
+AFTER INSERT ON listens
+FOR EACH ROW
+EXECUTE FUNCTION update_track_play_count();
+
+
+-- 5. Триггер 2
+-- Вопрос: как не допустить, чтобы время прослушивания было отрицательным
+-- или превышало фактическую продолжительность трека?
+
+CREATE OR REPLACE FUNCTION validate_listen_duration()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    track_duration INT;
+BEGIN
+    SELECT duration_sec
+    INTO track_duration
+    FROM tracks
+    WHERE track_id = NEW.track_id;
+
+    IF track_duration IS NULL THEN
+        RAISE EXCEPTION 'Track does not exist';
+    END IF;
+
+    IF NEW.seconds_played < 0
+       OR NEW.seconds_played > track_duration THEN
+        RAISE EXCEPTION
+            'Invalid listening time: it must be between 0 and % seconds',
+            track_duration;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_validate_listen_duration ON listens;
+
+CREATE TRIGGER trg_validate_listen_duration
+BEFORE INSERT OR UPDATE ON listens
+FOR EACH ROW
+EXECUTE FUNCTION validate_listen_duration();
+
+
+-- 6. ПРОВЕРКА ПЕРВОГО ТРИГГЕРА
+
+BEGIN;
+
+INSERT INTO listens (
+    user_id,
+    track_id,
+    listened_at,
+    device,
+    seconds_played
+)
+VALUES (1, 1, NOW(), 'DBeaver test', 150);
+
+SELECT track_id, title, play_count
+FROM tracks
+WHERE track_id = 1;
+
+ROLLBACK;
+
+
+-- 7. ПРОВЕРКА ВТОРОГО ТРИГГЕРА
+
+-- INSERT INTO listens (
+--     user_id, track_id, listened_at, device, seconds_played
+-- )
+-- VALUES (1, 1, NOW(), 'DBeaver test', 200);
+
+
+-- 8. ПРОВЕРКА СОЗДАННЫХ ОБЪЕКТОВ
+
+-- Проверяем функции и процедуры.
+SELECT routine_name, routine_type
+FROM information_schema.routines
+WHERE routine_schema = 'public'
+ORDER BY routine_name;
+
+-- Проверяем созданные триггеры.
+SELECT trigger_name, event_object_table
+FROM information_schema.triggers
+WHERE trigger_schema = 'public'
+ORDER BY trigger_name;
+
+-- Проверяем индекс.
+SELECT indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+  AND tablename = 'listens';
