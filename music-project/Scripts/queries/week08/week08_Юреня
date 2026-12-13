@@ -18,7 +18,7 @@ BEGIN
         RETURN FALSE;
     END IF;
 
-    FOR i IN REVERSE length(clean_number)..1 LOOP
+    FOR i IN REVERSE 1..length(clean_number) LOOP
         digit := substring(clean_number FROM i FOR 1)::INT;
         IF (length(clean_number) - i) % 2 = 1 THEN
             digit := digit * 2;
