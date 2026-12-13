@@ -1,0 +1,59 @@
+-- 1.  создание пользователя-аналитика
+-- Роль сможет подключаться к базе данных music.
+
+CREATE ROLE music_analyst
+WITH LOGIN
+PASSWORD '1234567890';
+
+
+-- 2. GRANT: предоставление права на подключение к базе данных
+GRANT CONNECT ON DATABASE music TO music_analyst;
+
+
+-- 3. GRANT: предоставление доступа к схеме public
+GRANT USAGE ON SCHEMA public TO music_analyst;
+
+
+-- 4. GRANT: предоставление права просмотра таблиц\
+
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO music_analyst;
+
+
+-- 5. REVOKE: ограничение доступа к персональным данным
+
+REVOKE SELECT ON TABLE users FROM music_analyst;
+
+
+-- 6. Проверка: просмотр информации о созданной роли и её атрибутах
+
+SELECT
+    rolname,
+    rolcanlogin
+FROM pg_roles
+WHERE rolname = 'music_analyst';
+
+
+-- 7. Проверка: просмотр выданных роли разрешений
+
+SELECT
+    grantee,
+    table_name,
+    privilege_type
+FROM information_schema.role_table_grants
+WHERE grantee = 'music_analyst'
+ORDER BY table_name, privilege_type;
+
+
+-- 8. Проверка работы роли: переключаемся на music_analyst
+
+SET ROLE music_analyst;
+
+SELECT current_user, session_user;
+
+SELECT *
+FROM tracks
+LIMIT 5;
+
+-- SELECT * FROM users;
+
+RESET ROLE;
